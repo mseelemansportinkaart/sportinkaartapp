@@ -1,16 +1,28 @@
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { SuggestionForm } from '@/components/SuggestionForm';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { CLUSTERING_CONFIG, DEFAULT_MAP_STYLE } from '@/lib/mapboxConfig';
+import { DEFAULT_MAP_STYLE, HOME_REGION_CLUSTERING } from '@/lib/mapboxConfig';
 import { isMapboxAvailable, Mapbox } from '@/lib/mapboxRuntime';
 import { supabase } from '@/lib/supabase';
+import {
+  buildRegionShape,
+  CLUSTER_BADGE_COUNT_STYLE,
+  CLUSTER_BADGE_STYLE,
+  CLUSTER_FILTER,
+  CLUSTER_PIN_STYLE,
+  PIN_ACTIVE_IMAGE_KEY,
+  PIN_CONCEPT_IMAGE_KEY,
+  REGION_LABEL_STYLE,
+  REGION_PIN_STYLE,
+  SINGLE_REGION_FILTER,
+  type RegionPointInput,
+} from '@/utils/homeRegionLayers';
 import { getZoomFromDelta } from '@/utils/mapUtils';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Supercluster from 'supercluster';
 
 // Type definitions
 interface Region {
@@ -32,12 +44,9 @@ type MapRegion = {
   longitudeDelta: number;
 };
 
-type MapCameraEvent = {
-  properties?: {
-    zoom?: number;
-    bounds?: unknown;
-  };
-};
+// A region that survived coordinate parsing, so it can feed both the map
+// camera maths and the GeoJSON builder.
+type MapRegionPoint = Region & RegionPointInput;
 
 const DEFAULT_MAP_REGION: MapRegion = {
   latitude: 52.1326,
@@ -48,14 +57,11 @@ const DEFAULT_MAP_REGION: MapRegion = {
 
 const PIN_ACTIVE = require('@/assets/images/pin_groen_60.png');
 const PIN_CONCEPT = require('@/assets/images/pin_grijs_60.png');
-const PIN_BASE_SIZE = 48;
-const PIN_MIN_SIZE = 36;
-const PIN_MAX_SIZE = 110;
 const HOME_FIT_BOUNDS_PADDING: [number, number, number, number] = [130, 40, 220, 40]; // [top, right, bottom, left]
 
-// Clusters are computed over the whole world, not the viewport, so panning
-// never changes which markers exist — only crossing an integer zoom level does.
-const WORLD_BBOX: [number, number, number, number] = [-180, -85, 180, 85];
+// Zoom used when Mapbox cannot tell us a cluster's expansion zoom. Deep enough
+// to break up a cluster of neighbouring cities without jumping to street level.
+const CLUSTER_EXPANSION_FALLBACK_ZOOM = 10;
 
 // Logo for branding
 const SPORTINKAART_LOGO = require('@/assets/images/icon.png');
@@ -93,74 +99,6 @@ function extractErrorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
-function getPinSize(zoomLevel: number): number {
-  // Approximate marker scaling from Mapbox zoom levels.
-  const scale = Math.max(0.65, Math.min(2.2, (zoomLevel - 4) / 7));
-  return clamp(PIN_BASE_SIZE * scale, PIN_MIN_SIZE, PIN_MAX_SIZE);
-}
-
-// Single regions and clusters of regions share this pin, so a number on the
-// map always means the same thing: how many sport locations live under it.
-function RegionPinMarker({
-  pinSize,
-  isConcept,
-  count,
-}: {
-  pinSize: number;
-  isConcept: boolean;
-  count?: number;
-}) {
-  const badge = (() => {
-    if (count === undefined) return null;
-    const digitCount = String(count).length;
-    // Keep badge proportional to pin size and scale text down for longer values.
-    const badgeSize = clamp(
-      Math.round(pinSize * (0.52 + Math.max(0, digitCount - 1) * 0.08)),
-      11,
-      Math.round(pinSize * 0.88)
-    );
-    const fontSize = clamp(
-      Math.round(pinSize * (digitCount >= 4 ? 0.24 : digitCount === 3 ? 0.28 : 0.34)),
-      11,
-      18
-    );
-    return (
-      <View
-        style={[
-          styles.pinCountBadge,
-          {
-            width: badgeSize,
-            height: badgeSize,
-            borderRadius: badgeSize / 2,
-            // Position at top-right, attached to the pin edge
-            top: -badgeSize / 2,
-            right: -badgeSize / 2,
-          },
-        ]}
-      >
-        <Text
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.55}
-          style={[styles.pinCountText, { fontSize }]}
-        >
-          {count}
-        </Text>
-      </View>
-    );
-  })();
-
-  return (
-    <View collapsable={false} style={[styles.pinWrapper, { width: pinSize, height: pinSize }]}>
-      <Image
-        source={isConcept ? PIN_CONCEPT : PIN_ACTIVE}
-        style={[styles.pinImage, { width: pinSize, height: pinSize }]}
-      />
-      {badge}
-    </View>
-  );
-}
-
 export default function HomeScreen() {
   const { t } = useLanguage();
   const insets = useSafeAreaInsets();
@@ -168,14 +106,9 @@ export default function HomeScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showSuggestionForm, setShowSuggestionForm] = useState(false);
-  const [regionLocationCounts, setRegionLocationCounts] = useState<Record<string, number>>({});
-  const [currentZoom, setCurrentZoom] = useState<number>(getZoomFromDelta(DEFAULT_MAP_REGION.latitudeDelta));
-  const [clusterZoom, setClusterZoom] = useState<number>(() =>
-    Math.floor(getZoomFromDelta(DEFAULT_MAP_REGION.latitudeDelta))
-  );
   const mapRef = useRef<any>(null);
   const cameraRef = useRef<any>(null);
-  const zoomRef = useRef<number>(getZoomFromDelta(DEFAULT_MAP_REGION.latitudeDelta));
+  const shapeSourceRef = useRef<any>(null);
   const hasCenteredOnRegionsRef = useRef(false);
 
   // Fetch regions from Supabase (memoized)
@@ -257,8 +190,10 @@ export default function HomeScreen() {
           longitude,
         };
       })
-      .filter(Boolean) as (Region & { latitude: number; longitude: number })[]
+      .filter(Boolean) as MapRegionPoint[]
   ), [regions]);
+
+  const regionShape = useMemo(() => buildRegionShape(mapRegions), [mapRegions]);
 
   const computedMapRegion = useMemo(() => {
     if (mapRegions.length === 0) {
@@ -285,65 +220,10 @@ export default function HomeScreen() {
     };
   }, [mapRegions]);
 
-  const handleCameraChanged = useCallback((state: MapCameraEvent) => {
-    const incomingZoom = Number(state?.properties?.zoom);
-    if (!Number.isFinite(incomingZoom)) return;
-
-    zoomRef.current = incomingZoom;
-    setCurrentZoom((prev) => {
-      const diff = Math.abs(prev - incomingZoom);
-      return diff > 0.12 ? incomingZoom : prev;
-    });
-
-    const zoomFloor = Math.max(
-      CLUSTERING_CONFIG.MIN_ZOOM,
-      Math.min(CLUSTERING_CONFIG.MAX_ZOOM, Math.floor(incomingZoom))
-    );
-    setClusterZoom((prev) => (prev === zoomFloor ? prev : zoomFloor));
-  }, []);
-
-  const pinSize = useMemo(() => getPinSize(currentZoom), [currentZoom]);
   const defaultZoomLevel = useMemo(
     () => clamp(getZoomFromDelta(computedMapRegion.latitudeDelta), 3, 15),
     [computedMapRegion.latitudeDelta]
   );
-
-  const clusterIndex = useMemo(() => {
-    if (mapRegions.length === 0) return null;
-
-    const cluster = new Supercluster({
-      radius: CLUSTERING_CONFIG.RADIUS,
-      maxZoom: CLUSTERING_CONFIG.MAX_ZOOM,
-      minZoom: CLUSTERING_CONFIG.MIN_ZOOM,
-      map: (properties: any) => ({
-        locationCount: Number(properties?.locationCount) || 0,
-        activeRegionCount: properties?.is_active && !properties?.is_concept ? 1 : 0,
-      }),
-      reduce: (accumulated: any, properties: any) => {
-        accumulated.locationCount =
-          (Number(accumulated.locationCount) || 0) + (Number(properties?.locationCount) || 0);
-        accumulated.activeRegionCount =
-          (Number(accumulated.activeRegionCount) || 0) +
-          (Number(properties?.activeRegionCount) || 0);
-      },
-    });
-
-    const points = mapRegions.map((region) => ({
-      type: 'Feature' as const,
-      properties: {
-        ...region,
-        id: region.id,
-        locationCount: Number(regionLocationCounts[region.id]) || 0,
-      },
-      geometry: {
-        type: 'Point' as const,
-        coordinates: [region.longitude, region.latitude],
-      },
-    }));
-
-    cluster.load(points);
-    return cluster;
-  }, [mapRegions, regionLocationCounts]);
 
   useEffect(() => {
     if (hasCenteredOnRegionsRef.current) return;
@@ -363,57 +243,45 @@ export default function HomeScreen() {
     );
   }, [mapRegions]);
 
-  const handleClusterPress = useCallback((clusterId: number, coordinate: [number, number]) => {
-    if (!clusterIndex || !cameraRef.current) return;
+  // Single entry point for taps on the clustered source: a cluster zooms in far
+  // enough to split apart, a single city opens its region page.
+  const handleShapeSourcePress = useCallback(
+    async (event: any) => {
+      const feature = event?.features?.[0];
+      const coordinates = feature?.geometry?.coordinates;
+      if (!Array.isArray(coordinates) || coordinates.length < 2) return;
 
-    const expansionZoom = clusterIndex.getClusterExpansionZoom(clusterId);
-    cameraRef.current.setCamera({
-      centerCoordinate: coordinate,
-      zoomLevel: expansionZoom + 0.4,
-      animationDuration: 700,
-    });
-  }, [clusterIndex]);
+      const properties = feature.properties ?? {};
 
-  const markerData = useMemo(() => {
-    if (!clusterIndex) return [];
-    const zoom = Math.max(
-      CLUSTERING_CONFIG.MIN_ZOOM,
-      Math.min(CLUSTERING_CONFIG.MAX_ZOOM, clusterZoom)
-    );
-    return clusterIndex.getClusters(WORLD_BBOX, zoom);
-  }, [clusterIndex, clusterZoom]);
-
-  const fetchRegionCounts = useCallback(async () => {
-    if (regions.length === 0) {
-      setRegionLocationCounts({});
-      return;
-    }
-
-    try {
-      const activeRegions = regions.filter((region) => region.is_active && !region.is_concept);
-      const entries = await Promise.all(
-        activeRegions.map(async (region) => {
-          const tableName = region.region_name.toLowerCase();
-          const { count, error: countError } = await supabase
-            .from(tableName)
-            .select('id', { count: 'exact', head: true })
-            .eq('is_active', true);
-          if (countError) {
-            throw countError;
+      if (properties.cluster) {
+        let zoomLevel: number | null = null;
+        try {
+          const expansionZoom = await shapeSourceRef.current?.getClusterExpansionZoom(feature);
+          if (Number.isFinite(expansionZoom)) {
+            zoomLevel = Number(expansionZoom) + 0.4;
           }
-          return [region.id, count ?? 0] as const;
-        })
-      );
-      setRegionLocationCounts(Object.fromEntries(entries));
-    } catch (err) {
-      console.error('Error fetching location counts:', err);
-      setRegionLocationCounts({});
-    }
-  }, [regions]);
+        } catch {
+          // Fall through to the fixed fallback zoom below.
+        }
+        cameraRef.current?.setCamera({
+          centerCoordinate: [coordinates[0], coordinates[1]],
+          zoomLevel: zoomLevel ?? CLUSTER_EXPANSION_FALLBACK_ZOOM,
+          animationDuration: 700,
+        });
+        return;
+      }
 
-  useEffect(() => {
-    fetchRegionCounts();
-  }, [fetchRegionCounts]);
+      // Only feature properties survive the native round-trip, so map the id
+      // back to the region. handleRegionPress already no-ops for concepts.
+      const region = mapRegions.find(
+        (candidate) => String(candidate.id) === String(properties.id)
+      );
+      if (region) {
+        handleRegionPress(region);
+      }
+    },
+    [mapRegions, handleRegionPress]
+  );
 
   const mapbox = Mapbox;
   const MapboxLib = mapbox as NonNullable<typeof Mapbox>;
@@ -426,7 +294,6 @@ export default function HomeScreen() {
             testID="home-map"
             style={styles.mapPreview}
             styleURL={DEFAULT_MAP_STYLE}
-            onCameraChanged={handleCameraChanged}
             pitchEnabled={false}
             rotateEnabled={false}
             scaleBarEnabled={true}
@@ -440,69 +307,53 @@ export default function HomeScreen() {
                 zoomLevel: defaultZoomLevel,
               }}
             />
-            {markerData.map((item: any) => {
-              const [longitude, latitude] = item.geometry.coordinates;
-              if (!Number.isFinite(longitude) || !Number.isFinite(latitude)) return null;
+            <MapboxLib.Images
+              images={{
+                [PIN_ACTIVE_IMAGE_KEY]: PIN_ACTIVE,
+                [PIN_CONCEPT_IMAGE_KEY]: PIN_CONCEPT,
+              }}
+            />
 
-              const isCluster = Boolean(item?.properties?.cluster);
-              if (isCluster) {
-                const clusterId = item?.properties?.cluster_id ?? item?.id;
-                const locationCount = Number(item?.properties?.locationCount) || 0;
-                const hasActiveRegion = (Number(item?.properties?.activeRegionCount) || 0) > 0;
-                const clusterPinSize = clamp(Math.round(pinSize * 1.15), PIN_MIN_SIZE, PIN_MAX_SIZE);
-                return (
-                  <MapboxLib.MarkerView
-                    key={`cluster-${clusterId}`}
-                    id={`cluster-${clusterId}`}
-                    coordinate={[longitude, latitude]}
-                    anchor={{ x: 0.5, y: 1 }}
-                  >
-                    <TouchableOpacity
-                      style={[styles.pinTouchTarget, { width: clusterPinSize, height: clusterPinSize }]}
-                      activeOpacity={0.9}
-                      onPress={() => {
-                        if (typeof clusterId === 'number') {
-                          handleClusterPress(clusterId, [longitude, latitude]);
-                        }
-                      }}
-                    >
-                      <RegionPinMarker
-                        pinSize={clusterPinSize}
-                        isConcept={!hasActiveRegion}
-                        count={locationCount > 0 ? locationCount : undefined}
-                      />
-                    </TouchableOpacity>
-                  </MapboxLib.MarkerView>
-                );
-              }
-
-              const region = item.properties as Region & { latitude: number; longitude: number };
-              const isConcept = !region.is_active && region.is_concept;
-              return (
-                <MapboxLib.MarkerView
-                  key={region.id}
-                  id={`region-${region.id}`}
-                  coordinate={[longitude, latitude]}
-                  anchor={{ x: 0.5, y: 1 }}
-                >
-                  <TouchableOpacity
-                    style={[styles.pinTouchTarget, { width: pinSize, height: pinSize }]}
-                    activeOpacity={0.9}
-                    onPress={() => {
-                      if (!isConcept) {
-                        handleRegionPress(region);
-                      }
-                    }}
-                  >
-                    <RegionPinMarker
-                      pinSize={pinSize}
-                      isConcept={isConcept}
-                      count={regionLocationCounts[region.id]}
-                    />
-                  </TouchableOpacity>
-                </MapboxLib.MarkerView>
-              );
-            })}
+            <MapboxLib.ShapeSource
+              id="home-regions"
+              ref={shapeSourceRef}
+              shape={regionShape}
+              cluster
+              clusterRadius={HOME_REGION_CLUSTERING.RADIUS}
+              clusterMaxZoomLevel={HOME_REGION_CLUSTERING.MAX_ZOOM}
+              // Accumulates how many cities in the cluster are active, so a
+              // cluster gets the green pin as soon as it holds one.
+              clusterProperties={{ activeCount: [['+'], ['get', 'activeCount']] }}
+              onPress={handleShapeSourcePress}
+            >
+              {/* Order matters: later layers draw on top. Labels come last so
+                  they collide against every pin, including cluster pins. */}
+              <MapboxLib.SymbolLayer
+                id="home-region-pins"
+                filter={SINGLE_REGION_FILTER as any}
+                style={REGION_PIN_STYLE as any}
+              />
+              <MapboxLib.SymbolLayer
+                id="home-cluster-pins"
+                filter={CLUSTER_FILTER as any}
+                style={CLUSTER_PIN_STYLE as any}
+              />
+              <MapboxLib.CircleLayer
+                id="home-cluster-badges"
+                filter={CLUSTER_FILTER as any}
+                style={CLUSTER_BADGE_STYLE as any}
+              />
+              <MapboxLib.SymbolLayer
+                id="home-cluster-badge-counts"
+                filter={CLUSTER_FILTER as any}
+                style={CLUSTER_BADGE_COUNT_STYLE as any}
+              />
+              <MapboxLib.SymbolLayer
+                id="home-region-labels"
+                filter={SINGLE_REGION_FILTER as any}
+                style={REGION_LABEL_STYLE as any}
+              />
+            </MapboxLib.ShapeSource>
           </MapboxLib.MapView>
         ) : (
           <View style={styles.mapUnavailable}>
@@ -729,31 +580,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#ffffff',
     textAlign: 'center',
-  },
-  pinWrapper: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pinTouchTarget: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pinImage: {
-    resizeMode: 'contain',
-  },
-  pinCountBadge: {
-    position: 'absolute',
-    backgroundColor: '#04e1b2',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1.2,
-    borderColor: '#0b2419',
-  },
-  pinCountText: {
-    color: '#0b2419',
-    fontWeight: '700',
-    textAlign: 'center',
-    includeFontPadding: false,
   },
   logo: {
     position: 'absolute',
