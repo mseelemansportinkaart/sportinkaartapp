@@ -88,3 +88,6 @@ app-example
 # Finder duplicate copies ("icon 2.png"). Never intentional, and the pre-build
 # guard refuses to build while the tree is dirty.
 * 2.*
+
+# Superpowers SDD scratch (task briefs, reports, review packages)
+.superpowers/
