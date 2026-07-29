@@ -74,6 +74,16 @@ export const LOCATION_CLUSTERING = {
   EMOJI_MIN_ZOOM: 13,
 };
 
+// Native (ShapeSource) clustering for the home map's region pins. Seeded from
+// the JS Supercluster values this replaced, so grouping behaviour is unchanged.
+export const HOME_REGION_CLUSTERING = {
+  // Cluster radius in pixels
+  RADIUS: 35,
+
+  // Cities stay clustered up to and including this zoom.
+  MAX_ZOOM: 16,
+};
+
 // Marker Configuration
 export const MARKER_CONFIG = {
   // Marker image paths
