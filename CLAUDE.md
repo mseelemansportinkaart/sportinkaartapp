@@ -18,6 +18,13 @@
 ## Checks
 
 - `npm run validate` runs lint + typecheck + tests. Run it before merging.
+- `jest.config.js` maps every image to one stub that exports `1`, so any test
+  asserting "this component got the right asset" is vacuous by default — both
+  sides of the comparison are `1`. The two home-map pin PNGs therefore have
+  their own stubs with distinct values, listed *above* the blanket entry
+  (`moduleNameMapper` is first-match-wins). Keep that ordering: without it,
+  transposing the active and concept pins renders every live city grey and the
+  suite still passes.
 
 ## Building & releasing
 
@@ -30,6 +37,50 @@
   reached the App Store.
 - If the guard blocks you, it prints the exact fix (usually `git pull origin
   main`). Fix it and re-run — don't bypass it.
+
+## Local development builds (simulator / emulator)
+
+- **Android needs `ANDROID_HOME` and it is not set by installing Android
+  Studio.** Studio puts the SDK in `~/Library/Android/sdk` but exports nothing,
+  so `expo run:android` fails with "Failed to resolve the Android SDK path"
+  even though everything is installed. The exports live in **`~/.zshenv`**, not
+  `~/.zshrc`: zsh sources `.zshrc` only for *interactive* shells, so a Gradle or
+  Metro process spawned by an editor or script would not inherit them.
+
+      export ANDROID_HOME="$HOME/Library/Android/sdk"
+      export ANDROID_SDK_ROOT="$ANDROID_HOME"
+      export PATH="$PATH:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator"
+
+- **A stale `android/` breaks the Mapbox dependency resolution.** The build
+  fails with:
+
+      Could not find com.mapbox.maps:android-ndk27:<version>
+      Could not find com.mapbox.mapboxsdk:mapbox-sdk-turf:<version>
+
+  This looks like an auth problem but is not — those artifacts are served
+  publicly (verified: HTTP 200 unauthenticated). The cause is that
+  `android/build.gradle` is missing the Mapbox Maven repository. The
+  `@rnmapbox/maps` Expo plugin appends that repo at prebuild time, so an
+  `android/` generated before the current plugin version simply never got it.
+  Fix by regenerating: `npx expo prebuild --platform android`. Check the
+  failure's "Searched in the following locations" list — if
+  `api.mapbox.com/downloads/v2/releases/maven` is absent, this is the cause.
+  CI never hits this because it always prebuilds with `--clean`.
+- `expo run:android --device` takes the **AVD name** (`Medium_Phone_API_36.1`),
+  not the adb serial (`emulator-5554`), which fails with "Could not find device
+  with name". With one emulator running, omit the flag.
+- The system image must match the Mac's CPU: `x86_64` on Intel, `arm64-v8a` on
+  Apple Silicon. The wrong one falls back to full CPU emulation and is unusably
+  slow. Check with `uname -m`.
+- The first Android build auto-downloads the NDK, CMake and Build-Tools (~4 GB)
+  and takes ~10 minutes; later builds reuse them.
+- For iOS, `xcode-select -p` can report the right path via *fallback* while no
+  explicit selection exists (`/var/db/xcode_select_link` absent). Tools that
+  check for the selection record rather than the fallback then report Xcode as
+  "not selected". Fix with
+  `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`.
+- Both platforms build debug variants that need Metro running (`npx expo
+  start`); without it the app launches to a red screen rather than crashing.
 
 ## E2E (Detox)
 
@@ -48,6 +99,12 @@
   `DetoxTest.java`, the Detox maven repo, cleartext traffic to the emulator
   host, proguard rules). It is gated on the env var so none of that lands in a
   build that ships to users.
+- **A plain prebuild silently un-wires Detox.** Running `npx expo run:ios` /
+  `run:android`, or any prebuild without `DETOX_BUILD=1`, regenerates the native
+  project *without* the Detox wiring — no `DetoxTest.java`, no `androidTest/`.
+  The next `detox build` then fails in a way that looks unrelated to the
+  prebuild that caused it. After any local dev-build run, re-prebuild with
+  `DETOX_BUILD=1` before building the E2E suite.
 - `plugins/withDetox.js` is a vendored equivalent of `@config-plugins/detox`,
   which can't be depended on directly: it declares `peer expo@^53` and this
   project is on Expo 54, so `npm ci` fails with ERESOLVE.
@@ -60,5 +117,10 @@
   `RNMAPBOX_MAPS_DOWNLOAD_TOKEN` from the environment only when set, and Mapbox
   has dropped the download-token requirement. The `RNMapboxMapsDownloadToken`
   plugin prop is deprecated and bakes the secret into the Podfile — don't use it.
+  Re-verified: the Android artifacts fetch with HTTP 200 and no credentials. On
+  Android what actually matters is that the Mapbox Maven *repository* is
+  declared in `android/build.gradle`; the `--clean` prebuilds above always
+  regenerate it, which is why CI passes where a stale local `android/` fails
+  (see Local development builds).
 - `EXPO_PUBLIC_*` vars are inlined into the JS bundle at build time, so they
   must be present during `detox build`, not `detox test`.
