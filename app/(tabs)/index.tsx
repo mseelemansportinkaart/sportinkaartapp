@@ -59,10 +59,6 @@ const PIN_ACTIVE = require('@/assets/images/pin_groen_60.png');
 const PIN_CONCEPT = require('@/assets/images/pin_grijs_60.png');
 const HOME_FIT_BOUNDS_PADDING: [number, number, number, number] = [130, 40, 220, 40]; // [top, right, bottom, left]
 
-// Zoom used when Mapbox cannot tell us a cluster's expansion zoom. Deep enough
-// to break up a cluster of neighbouring cities without jumping to street level.
-const CLUSTER_EXPANSION_FALLBACK_ZOOM = 10;
-
 // Logo for branding
 const SPORTINKAART_LOGO = require('@/assets/images/icon.png');
 
@@ -163,7 +159,6 @@ export default function HomeScreen() {
     if (!region.is_active && region.is_concept) {
       return;
     }
-    console.log('Navigating to region:', region);
     router.push('/region/' + region.slug as any);
   }, []);
 
@@ -260,12 +255,22 @@ export default function HomeScreen() {
           if (Number.isFinite(expansionZoom)) {
             zoomLevel = Number(expansionZoom) + 0.4;
           }
-        } catch {
-          // Fall through to the fixed fallback zoom below.
+        } catch (err) {
+          console.warn('getClusterExpansionZoom failed for cluster press:', err);
+        }
+        if (zoomLevel === null) {
+          // Couldn't determine an expansion zoom: recentre on the cluster
+          // without changing zoom, rather than guessing a fixed zoom that
+          // could snap the camera outward and read as a bug.
+          cameraRef.current?.setCamera({
+            centerCoordinate: [coordinates[0], coordinates[1]],
+            animationDuration: 700,
+          });
+          return;
         }
         cameraRef.current?.setCamera({
           centerCoordinate: [coordinates[0], coordinates[1]],
-          zoomLevel: zoomLevel ?? CLUSTER_EXPANSION_FALLBACK_ZOOM,
+          zoomLevel,
           animationDuration: 700,
         });
         return;
@@ -322,8 +327,14 @@ export default function HomeScreen() {
               clusterRadius={HOME_REGION_CLUSTERING.RADIUS}
               clusterMaxZoomLevel={HOME_REGION_CLUSTERING.MAX_ZOOM}
               // Accumulates how many cities in the cluster are active, so a
-              // cluster gets the green pin as soon as it holds one.
-              clusterProperties={{ activeCount: [['+'], ['get', 'activeCount']] }}
+              // cluster gets the green pin as soon as it holds one. The
+              // array-first form Mapbox expects here is a *complete* reduce
+              // expression that must reference ['accumulated'] explicitly —
+              // ['+'] alone has no operands and silently produces 0/absent
+              // rather than throwing, which made every cluster render grey.
+              clusterProperties={{
+                activeCount: [['+', ['accumulated'], ['get', 'activeCount']], ['get', 'activeCount']],
+              }}
               onPress={handleShapeSourcePress}
             >
               {/* Order matters: later layers draw on top. Labels come last so

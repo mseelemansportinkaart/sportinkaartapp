@@ -4,7 +4,15 @@ import { renderWithProviders } from '../../setup/test-utils';
 import HomeScreen from '@/app/(tabs)/index';
 import { supabase } from '@/lib/supabase';
 import { router } from 'expo-router';
-import { PIN_ACTIVE_IMAGE_KEY, PIN_CONCEPT_IMAGE_KEY } from '@/utils/homeRegionLayers';
+import {
+  PIN_ACTIVE_IMAGE_KEY,
+  PIN_CONCEPT_IMAGE_KEY,
+  REGION_PIN_STYLE,
+  CLUSTER_PIN_STYLE,
+  CLUSTER_BADGE_STYLE,
+  CLUSTER_BADGE_COUNT_STYLE,
+  REGION_LABEL_STYLE,
+} from '@/utils/homeRegionLayers';
 
 jest.mock('expo-router', () => ({
   router: { push: jest.fn(), replace: jest.fn(), back: jest.fn() },
@@ -99,8 +107,13 @@ describe('HomeScreen render', () => {
     expect(shapeSource.props.cluster).toBe(true);
     expect(shapeSource.props.clusterRadius).toBe(35);
     expect(shapeSource.props.clusterMaxZoomLevel).toBe(16);
+    // Guards the reduce contract, not just a constant: the array-first form
+    // Mapbox expects must be a complete reduce expression that references
+    // ['accumulated'] and reads the per-feature 'activeCount' property.
+    // Getting this wrong fails silently (clusters render grey) rather than
+    // throwing, so the shape of the accumulator matters here.
     expect(shapeSource.props.clusterProperties).toEqual({
-      activeCount: [['+'], ['get', 'activeCount']],
+      activeCount: [['+', ['accumulated'], ['get', 'activeCount']], ['get', 'activeCount']],
     });
   });
 
@@ -140,6 +153,21 @@ describe('HomeScreen render', () => {
     );
   });
 
+  it('gives each layer the style constant it must render with', async () => {
+    const { getByTestId } = await renderHomeScreen();
+
+    // Identity checks, not deep-equal: swapping REGION_PIN_STYLE and
+    // CLUSTER_PIN_STYLE (or any of the others) would otherwise still pass
+    // since the shapes are similar.
+    expect(getByTestId('symbol-layer-home-region-pins').props.style).toBe(REGION_PIN_STYLE);
+    expect(getByTestId('symbol-layer-home-cluster-pins').props.style).toBe(CLUSTER_PIN_STYLE);
+    expect(getByTestId('circle-layer-home-cluster-badges').props.style).toBe(CLUSTER_BADGE_STYLE);
+    expect(getByTestId('symbol-layer-home-cluster-badge-counts').props.style).toBe(
+      CLUSTER_BADGE_COUNT_STYLE
+    );
+    expect(getByTestId('symbol-layer-home-region-labels').props.style).toBe(REGION_LABEL_STYLE);
+  });
+
   it('feeds one feature per region with usable coordinates into the shape source', async () => {
     const { shapeSource } = await renderHomeScreen();
 
@@ -164,8 +192,10 @@ describe('HomeScreen render', () => {
     const { getByTestId } = await renderHomeScreen();
 
     const images = getByTestId('mapbox-images');
-    expect(images.props.images[PIN_ACTIVE_IMAGE_KEY]).toBeTruthy();
-    expect(images.props.images[PIN_CONCEPT_IMAGE_KEY]).toBeTruthy();
+    // Identity checks so a transposed require (active pin serving as the
+    // concept pin, or vice versa) is caught instead of just truthiness.
+    expect(images.props.images[PIN_ACTIVE_IMAGE_KEY]).toBe(require('@/assets/images/pin_groen_60.png'));
+    expect(images.props.images[PIN_CONCEPT_IMAGE_KEY]).toBe(require('@/assets/images/pin_grijs_60.png'));
   });
 
   it('zooms in when a cluster is pressed', async () => {
@@ -207,14 +237,17 @@ describe('HomeScreen render', () => {
   });
 
   it('does not navigate when a concept city is pressed', async () => {
+    const mapboxMock = jest.requireMock('@rnmapbox/maps');
     const { shapeSource } = await renderHomeScreen();
 
     fireEvent(shapeSource, 'press', {
       features: [shapeSource.props.shape.features[1]],
     });
 
-    await waitFor(() => expect(shapeSource.props.shape.features).toHaveLength(2));
-    expect(router.push).not.toHaveBeenCalled();
+    await waitFor(() => expect(router.push).not.toHaveBeenCalled());
+    // Guards against a concept single wrongly taking the cluster branch,
+    // which would call setCamera instead of no-opping.
+    expect(mapboxMock.__mockSetCamera).not.toHaveBeenCalled();
   });
 
   it('does not query per-city location count tables', async () => {

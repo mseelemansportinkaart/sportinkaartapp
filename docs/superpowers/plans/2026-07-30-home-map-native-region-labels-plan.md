@@ -83,7 +83,10 @@ Regions whose latitude or longitude is not a finite number are skipped entirely
 - `cluster`
 - `clusterRadius={HOME_REGION_CLUSTERING.RADIUS}` — 35
 - `clusterMaxZoomLevel={HOME_REGION_CLUSTERING.MAX_ZOOM}` — 16
-- `clusterProperties={{ activeCount: [['+'], ['get', 'activeCount']] }}`
+- `clusterProperties={{ activeCount: [['+', ['accumulated'], ['get', 'activeCount']], ['get', 'activeCount']] }}`
+  — the array-first form must be a complete reduce expression referencing
+  `['accumulated']`; an operand-less shorthand like `[['+'], ['get', 'activeCount']]`
+  is parsed the same way but silently accumulates nothing.
 - `onPress` — the tap handler
 - Do not set `hitbox`; the rnmapbox default (44×44) is the wanted tap target.
 
@@ -386,7 +389,7 @@ Inside `MapboxLib.MapView`, after `MapboxLib.Camera`:
   cluster
   clusterRadius={HOME_REGION_CLUSTERING.RADIUS}
   clusterMaxZoomLevel={HOME_REGION_CLUSTERING.MAX_ZOOM}
-  clusterProperties={{ activeCount: [['+'], ['get', 'activeCount']] }}
+  clusterProperties={{ activeCount: [['+', ['accumulated'], ['get', 'activeCount']], ['get', 'activeCount']] }}
   onPress={handleShapeSourcePress}
 >
   {/* five layers, in the order given in Global Constraints */}
