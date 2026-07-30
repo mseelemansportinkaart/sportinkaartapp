@@ -104,6 +104,19 @@
   one, `argent run <tool> [flags]` invokes it, `argent flow` replays a saved
   flow. Argent is also wired in as an MCP server, so an assistant can call these
   tools directly without shelling out.
+- **Known limitation on this dev machine (Intel `x86_64` + iOS 26.2 simulator):
+  Argent's screen *capture* crashes, but *input* works.** `list-devices` and
+  gestures (`gesture-tap` etc.) drive the running app fine, but `screenshot` (and
+  anything needing frames) kills Argent's `simulator-server`: it registers a
+  frame callback, the iOS 26.2 simulator never delivers a frame ("no image has
+  been received"), and the native process dies (`Process exited with code null`
+  — a signal, i.e. a native crash). Symptom seen by the caller is `connection to
+  simulator-server was reset ... ECONNRESET`; `stop-simulator-server` + retry
+  does **not** help because the next spawn hits the same wall. This is a host
+  incompatibility, not licensing or config. **So on this machine, use the
+  built-in simulator tooling for screenshots / visual checks; Argent is still
+  useful for scripted input and `list-devices`.** Re-test after an Argent upgrade
+  or on an Apple-Silicon machine before assuming capture is still broken.
 - This is dev/QA tooling only — it is **not** part of the app bundle, the build
   pipeline, or CI. Nothing about it ships to users.
 
