@@ -82,6 +82,31 @@
 - Both platforms build debug variants that need Metro running (`npx expo
   start`); without it the app launches to a red screen rather than crashing.
 
+## Driving & inspecting the running app (Argent)
+
+- **[Argent](https://github.com/software-mansion/argent) is installed globally on
+  this machine** (`argent` on PATH via `~/.npm-global/bin`; telemetry disabled).
+  It is Software Mansion's agentic toolkit for driving and inspecting a *running*
+  app on iOS Simulators, Android emulators, physical devices and Electron/web
+  targets — 73 tools covering taps/swipes/typing/gestures, screenshots and
+  screenshot-diffing, `list-devices`, native UIKit/React-fiber tree walks,
+  native + JS network capture, Hermes/React and native (Instruments/Perfetto)
+  profiling, and record/replay of interaction flows.
+- **Use it whenever a task involves the live app, not just the source** —
+  reproducing a bug by hand, checking a screen actually renders correctly,
+  profiling a slow interaction, inspecting native/network state, or any
+  "does this look/work right on the device?" question. Prefer it (or the
+  built-in simulator tooling) over asking the user to check by hand.
+- It drives the **already-running** app, so the same rule as the debug builds
+  above applies: Metro (`npx expo start`) and a booted simulator/emulator must be
+  up first, or there is nothing for it to attach to.
+- CLI: `argent tools` lists everything, `argent tools describe <name>` explains
+  one, `argent run <tool> [flags]` invokes it, `argent flow` replays a saved
+  flow. Argent is also wired in as an MCP server, so an assistant can call these
+  tools directly without shelling out.
+- This is dev/QA tooling only — it is **not** part of the app bundle, the build
+  pipeline, or CI. Nothing about it ships to users.
+
 ## E2E (Detox)
 
 - The suite is `__tests__/e2e/smoke.test.ts` and it is deliberately narrow: the
