@@ -26,6 +26,45 @@
   transposing the active and concept pins renders every live city grey and the
   suite still passes.
 
+## Splash screen
+
+The launch splash is the full-bleed `splash-icon-sportinkaart.png` (asphalt +
+NL map + "SPORT IN KAART" logo). Getting it screen-filling took a
+platform-specific fix on each side; **do not "simplify" either back to the
+defaults** or it regresses to a tiny centred logo.
+
+- **iOS — native, full-bleed.** `app.json`'s `expo-splash-screen` plugin config
+  needs `"enableFullScreenImage_legacy": true` alongside `"resizeMode": "cover"`.
+  The *plugin* config path defaults that flag to `undefined` (unlike the legacy
+  `ios.splash` path, which forces it `true`), and without it the generated
+  `SplashScreen.storyboard` pins the image to `centerX/centerY` at 100pt — a
+  small centred logo. With it, the imageView is pinned to all four edges
+  (414×736, full-res asset) and fills the screen. `resizeMode: "cover"` alone is
+  *not* enough — it only sets `scaleAspectFill` on that 100pt box.
+  `__tests__/unit/config/splashScreen.test.ts` locks the flag in, since `ios/`
+  is not committed and is regenerated from `app.json` at build time.
+- **Android — JS overlay, because the OS won't do full-bleed.** Android 12+'s
+  SplashScreen API can only show a *centred icon* on a solid colour; a full-bleed
+  system splash is impossible. So `components/SplashScreenOverlay.tsx` renders the
+  same image full-screen *inside* the app during the load window (mounted by
+  `app/_layout.tsx`), giving both platforms the same look. The brief native
+  Android splash (small centred logo on `#1a1a1a`) still shows first while the JS
+  bundle loads — long in a dev build (~5s, Metro download), &lt;1s in a release
+  build (bundle embedded).
+- **The overlay image must be sized by a `flex: 1` container, not
+  `StyleSheet.absoluteFill`.** An absolutely-positioned `Image` with
+  `resizeMode="cover"` centres correctly on iOS but renders **over-zoomed and
+  top-anchored on Android** — same code, near-identical screen aspect ratios,
+  different result. A `flex: 1` child sized by its parent fixes it. This passed
+  all unit tests while looking wrong on-device, so **verify splash changes on a
+  real Android emulator**, not just in Jest. The over-zoom regression is guarded
+  by a test in `__tests__/unit/components/SplashScreenOverlay.test.tsx`.
+- The `_layout` keeps the app mounted behind the overlay and fades the overlay
+  out after a ~1s minimum hold. Mapbox's native Android `SurfaceView` draws over
+  JS siblings and covers the overlay once the map initialises (~2s), but that is
+  after the overlay is already gone at the real hold, so it is a non-issue —
+  don't raise the hold above ~2s or the map will punch through.
+
 ## Building & releasing
 
 - **Always build with `npm run build:ios` / `npm run build:android`, never
