@@ -42,7 +42,8 @@
         {
           "image": "./assets/images/splash-icon-sportinkaart.png",
           "resizeMode": "cover",
-          "backgroundColor": "#1a1a1a"
+          "backgroundColor": "#1a1a1a",
+          "enableFullScreenImage_legacy": true
         }
       ],
       "expo-font",
