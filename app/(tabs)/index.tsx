@@ -300,8 +300,8 @@ export default function HomeScreen() {
             styleURL={DEFAULT_MAP_STYLE}
             pitchEnabled={false}
             rotateEnabled={false}
-            scaleBarEnabled={true}
-            compassEnabled={true}
+            scaleBarEnabled={false}
+            compassEnabled={false}
             ref={mapRef}
           >
             <MapboxLib.Camera

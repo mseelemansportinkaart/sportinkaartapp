@@ -458,8 +458,8 @@ export default function MapHomepageDevScreen({
         styleURL={DEFAULT_MAP_STYLE}
         pitchEnabled={false}
         rotateEnabled={false}
-        scaleBarEnabled={true}
-        compassEnabled={true}
+        scaleBarEnabled={false}
+        compassEnabled={false}
         onCameraChanged={handleCameraChanged}
       >
         <MapboxLib.Camera

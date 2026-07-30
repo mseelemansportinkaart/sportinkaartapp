@@ -1005,8 +1005,8 @@ export default function RegionMapScreen() {
         testID="region-map"
         style={styles.map}
         styleURL={DEFAULT_MAP_STYLE}
-        compassEnabled={true}
-        scaleBarEnabled={true}
+        compassEnabled={false}
+        scaleBarEnabled={false}
         rotateEnabled={false}
         pitchEnabled={false}
         onPress={() => {
