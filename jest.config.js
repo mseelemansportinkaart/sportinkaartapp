@@ -18,6 +18,13 @@ module.exports = {
   // duplicate modules/manual mocks (e.g. fileMock).
   modulePathIgnorePatterns: ['/.claude/worktrees/'],
   moduleNameMapper: {
+    // These two need a stub value distinct from the blanket image mock below
+    // (and from each other) so HomeScreenRender.test.tsx can assert by
+    // identity that the active/concept pin images aren't transposed. Jest's
+    // moduleNameMapper is first-match-wins, so they must stay above the
+    // blanket '.(png|...)' entry — do not "simplify" them away.
+    'pin_groen_60\\.png$': '<rootDir>/__tests__/__mocks__/pinGroenMock.js',
+    'pin_grijs_60\\.png$': '<rootDir>/__tests__/__mocks__/pinGrijsMock.js',
     '\\.(png|jpg|jpeg|gif|webp|svg)$': '<rootDir>/__tests__/__mocks__/fileMock.js',
     '^@/(.*)$': '<rootDir>/$1',
   },

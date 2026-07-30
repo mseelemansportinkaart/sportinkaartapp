@@ -193,7 +193,12 @@ describe('HomeScreen render', () => {
 
     const images = getByTestId('mapbox-images');
     // Identity checks so a transposed require (active pin serving as the
-    // concept pin, or vice versa) is caught instead of just truthiness.
+    // concept pin, or vice versa) is caught instead of just truthiness. This
+    // only works because jest.config.js maps pin_groen_60.png and
+    // pin_grijs_60.png to distinct stub values (pinGroenMock.js /
+    // pinGrijsMock.js) instead of the shared blanket image mock, which would
+    // make both requires resolve to the same value and make this assertion
+    // pass regardless of which pin goes where.
     expect(images.props.images[PIN_ACTIVE_IMAGE_KEY]).toBe(require('@/assets/images/pin_groen_60.png'));
     expect(images.props.images[PIN_CONCEPT_IMAGE_KEY]).toBe(require('@/assets/images/pin_grijs_60.png'));
   });
@@ -224,6 +229,35 @@ describe('HomeScreen render', () => {
       );
     });
     expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it('recentres without zooming when the cluster expansion zoom lookup fails', async () => {
+    const mapboxMock = jest.requireMock('@rnmapbox/maps');
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mapboxMock.__mockGetClusterExpansionZoom.mockRejectedValueOnce(new Error('lookup failed'));
+    const { shapeSource } = await renderHomeScreen();
+
+    fireEvent(shapeSource, 'press', {
+      features: [
+        {
+          type: 'Feature',
+          properties: { cluster: true, cluster_id: 7, point_count: 3, activeCount: 2 },
+          geometry: { type: 'Point', coordinates: [5.2, 52.35] },
+        },
+      ],
+    });
+
+    await waitFor(() => {
+      expect(mapboxMock.__mockSetCamera).toHaveBeenCalled();
+    });
+    const call = mapboxMock.__mockSetCamera.mock.calls[0][0];
+    expect(call).toEqual(expect.objectContaining({ centerCoordinate: [5.2, 52.35] }));
+    // The zoomLevel key must be entirely absent (not undefined) so a failed
+    // lookup never snaps the camera outward to a guessed zoom.
+    expect('zoomLevel' in call).toBe(false);
+    expect(warnSpy).toHaveBeenCalled();
+
+    warnSpy.mockRestore();
   });
 
   it('navigates to the region page when an active city is pressed', async () => {

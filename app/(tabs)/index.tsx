@@ -254,23 +254,22 @@ export default function HomeScreen() {
           const expansionZoom = await shapeSourceRef.current?.getClusterExpansionZoom(feature);
           if (Number.isFinite(expansionZoom)) {
             zoomLevel = Number(expansionZoom) + 0.4;
+          } else {
+            console.warn(
+              'getClusterExpansionZoom returned a non-finite zoom for cluster press:',
+              expansionZoom
+            );
           }
         } catch (err) {
           console.warn('getClusterExpansionZoom failed for cluster press:', err);
         }
-        if (zoomLevel === null) {
-          // Couldn't determine an expansion zoom: recentre on the cluster
-          // without changing zoom, rather than guessing a fixed zoom that
-          // could snap the camera outward and read as a bug.
-          cameraRef.current?.setCamera({
-            centerCoordinate: [coordinates[0], coordinates[1]],
-            animationDuration: 700,
-          });
-          return;
-        }
+        // Recentre on the cluster either way; only include zoomLevel when we
+        // resolved a real expansion zoom, so a lookup failure never snaps the
+        // camera outward to a guessed zoom. The key must be absent (not
+        // undefined) when there's no zoom, which the spread achieves.
         cameraRef.current?.setCamera({
           centerCoordinate: [coordinates[0], coordinates[1]],
-          zoomLevel,
+          ...(zoomLevel !== null ? { zoomLevel } : {}),
           animationDuration: 700,
         });
         return;
