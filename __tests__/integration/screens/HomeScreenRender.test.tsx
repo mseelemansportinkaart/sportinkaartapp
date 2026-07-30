@@ -3,6 +3,7 @@ import { fireEvent, waitFor } from '@testing-library/react-native';
 import { renderWithProviders } from '../../setup/test-utils';
 import HomeScreen from '@/app/(tabs)/index';
 import { supabase } from '@/lib/supabase';
+import { HOME_REGION_CLUSTERING } from '@/lib/mapboxConfig';
 import { router } from 'expo-router';
 import {
   PIN_ACTIVE_IMAGE_KEY,
@@ -105,8 +106,10 @@ describe('HomeScreen render', () => {
     const { shapeSource } = await renderHomeScreen();
 
     expect(shapeSource.props.cluster).toBe(true);
-    expect(shapeSource.props.clusterRadius).toBe(35);
-    expect(shapeSource.props.clusterMaxZoomLevel).toBe(16);
+    // Wired to the config, not to literals: the radius is a tuning value that
+    // trades city names for cluster counts, so it is expected to change.
+    expect(shapeSource.props.clusterRadius).toBe(HOME_REGION_CLUSTERING.RADIUS);
+    expect(shapeSource.props.clusterMaxZoomLevel).toBe(HOME_REGION_CLUSTERING.MAX_ZOOM);
     // Guards the reduce contract, not just a constant: the array-first form
     // Mapbox expects must be a complete reduce expression that references
     // ['accumulated'] and reads the per-feature 'activeCount' property.
