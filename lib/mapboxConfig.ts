@@ -76,12 +76,31 @@ export const LOCATION_CLUSTERING = {
 
 // Native (ShapeSource) clustering for the home map's region pins.
 export const HOME_REGION_CLUSTERING = {
-  // Cluster radius in pixels. Deliberately tighter than the 35 inherited from the
-  // JS Supercluster setup: only single pins carry a city name, so every merge
-  // trades two names for a bare count. Cluster just enough that pins stop
-  // overlapping — Supercluster moves a cluster's centre as points join, so
-  // neighbours chain together at radii well below their actual separation.
-  RADIUS: 18,
+  // Cluster radius in pixels. The governing rule: a pin should only stand on its
+  // own when we can actually show its name; otherwise it belongs in a cluster.
+  // A bare, nameless pin is worse than a count badge — it tells the user nothing.
+  //
+  // The old value (18) chased the opposite instinct — cluster as little as
+  // possible to keep names — but a city name's label is far wider than 18px, so
+  // neighbouring pins stayed *un*clustered while their labels collided and
+  // dropped (`textAllowOverlap: false`), leaving exactly the nameless pins we
+  // don't want. The fix is to cluster *more* aggressively: merge any pins close
+  // enough that both names can't be shown, so every pin left standing alone has
+  // room for its label.
+  //
+  // 62 was tuned against the real region coordinates through Supercluster + a
+  // Mapbox label-placement model across zooms. It clears essentially all
+  // nameless pins at the default whole-country view (~z8) and every zoom above
+  // it, while still showing as many names as fit (it does not collapse the
+  // Randstad into one blob). Because pixel separation grows with zoom, a larger
+  // radius only changes the low-zoom band where clustering is wanted — from ~z10
+  // in every pin renders individually with its name regardless of this value, so
+  // there is no cost to raising it. Higher values (70+) start hiding names that
+  // would have fit *and* reintroduce collisions, so this is a balance point, not
+  // a floor. Pins keep `iconAllowOverlap: true`, so the rare residual pin at the
+  // most zoomed-out levels degrades to a nameless-but-tappable pin rather than
+  // vanishing.
+  RADIUS: 62,
 
   // Cities stay clustered up to and including this zoom.
   MAX_ZOOM: 16,
