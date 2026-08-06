@@ -32,6 +32,10 @@
         "appleId": "marcoseeleman@icloud.com",
         "ascAppId": "6757496572",
         "appleTeamId": "4TBD4593BA"
+      },
+      "android": {
+        "serviceAccountKeyPath": "/Users/marcoseeleman/.config/eas-credentials/play-service-account.json",
+        "track": "internal"
       }
     }
   }
