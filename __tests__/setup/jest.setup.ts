@@ -338,6 +338,7 @@ jest.mock('@rnmapbox/maps', () => {
     Images: MockImages,
     Image: MockImage,
     setAccessToken: jest.fn().mockResolvedValue(null),
+    setTelemetryEnabled: jest.fn(),
     __mockSetCamera: mockMapboxSetCamera,
     __mockFitBounds: mockMapboxFitBounds,
     __mockGetClusterExpansionZoom: mockGetClusterExpansionZoom,

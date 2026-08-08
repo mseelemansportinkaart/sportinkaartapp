@@ -13,6 +13,11 @@ try {
   const moduleRef = require('@rnmapbox/maps');
   runtimeMapbox = (moduleRef?.default ?? moduleRef) as MapboxModule;
   runtimeMapbox.setAccessToken(accessToken ?? null);
+  // Disable Mapbox's default telemetry so the SDK does not transmit usage or
+  // location data to Mapbox's servers. This keeps device location an
+  // on-device-only concern (we only use it to recenter the map), which is what
+  // the Play Store / App Store privacy declarations rely on.
+  runtimeMapbox.setTelemetryEnabled?.(false);
 } catch (error) {
   runtimeMapboxError = error;
 }
